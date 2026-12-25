@@ -3,7 +3,7 @@ import { months } from './state';
 
 /** The verdict in plain words. No score out of 100, because nobody can explain what 61 means. */
 export function verdict(pb: number | null, cost: string): { short: string; long: string } {
-  if (pb === null) return { short: 'Never', long: `The ${cost} does not come back in ${HORIZON / 12} years. More ads will only make the hole bigger, so start with price or churn.` };
+  if (pb === null) return { short: 'Not in 3 years', long: `The ${cost} does not come back in ${HORIZON / 12} years. More ads will only make the hole bigger, so start with price or churn.` };
   if (pb === 0) return { short: 'On day 1', long: 'The first payment covers the ads. Before you open something cold, check that the cost is per paying customer and not per install.' };
   const short = `After ${months(pb)}`;
   if (pb <= 3) return { short, long: 'That is fast. If the churn is a real number and not a hope, you have room to spend more.' };

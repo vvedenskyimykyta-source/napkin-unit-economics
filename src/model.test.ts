@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULTS, blended, cash, keep, moneyIn, payback, running, targets, type Inputs } from './model';
+import { brings, DEFAULTS, blended, cash, keep, moneyIn, payback, running, targets, type Inputs } from './model';
 
 /** Everything at 0, so a test names only the numbers it needs. */
 const zero = Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, 0])) as Inputs;
@@ -87,8 +87,32 @@ describe('bank account', () => {
     expect(back - 1).toBe(payback(i));
   });
 
+  it('pays for servers now even when the store pays later', () => {
+    // 10 customers in month 1, $4 to serve each, the first $10 comes a month later
+    const c = cash(make({ m: 10, cost: 30, ads: 300, adMonths: 1, serve: 4, delay: 1 }));
+    expect(c.line.slice(0, 3)).toEqual([-340, -280, -220]);
+  });
+
+  it('says when the account is still falling and there is no bottom yet', () => {
+    expect(cash(make({ m: 10, cost: 30, ads: 300, churn: 40, fixed: 1000 })).falling).toBe(true);
+    expect(cash(make({ m: 10, cost: 30, ads: 300 })).falling).toBe(false);
+  });
+
   it('does not come back when fixed costs eat everything', () => {
     expect(cash(make({ m: 10, cost: 30, ads: 300, churn: 40, fixed: 1000 })).back).toBeNull();
+  });
+});
+
+describe('what a customer brings', () => {
+  it('counts 12 payments in a year and 3 yearly ones in 3 years', () => {
+    expect(brings(make({ m: 10 }), 12)).toBeCloseTo(120);
+    expect(brings(make({ y: 100, yShare: 100, renew: 50 }), 36)).toBeCloseTo(175);
+  });
+  it('gets close to price divided by churn when there are no fees and churn is high', () => {
+    expect(brings(make({ m: 10, churn: 25 }), 36)).toBeCloseTo(40, 1);
+  });
+  it('counts all 52 weeks of a weekly plan', () => {
+    expect(brings(make({ m: 0, w: 1, wShare: 100 }), 12)).toBeCloseTo(53, 0);
   });
 });
 
@@ -108,6 +132,12 @@ describe('what has to be true', () => {
     expect(payback({ ...hard, churn: (churn as number) - 0.01 })).toBeLessThanOrEqual(6);
     const worse = payback({ ...hard, churn: (churn as number) + 0.1 });
     expect(worse === null || worse > 6).toBe(true);
+  });
+
+  it('agrees with payback when the cost to serve eats the money later', () => {
+    const early = make({ m: 0, y: 60, yShare: 100, cost: 50, serve: 4 }); // $56 on day 1, then minus $4 a month
+    expect(payback(early)).toBe(0);
+    expect(targets(early, 6).cost).toBeCloseTo(56);
   });
 
   it('says so when churn does not decide anything', () => {

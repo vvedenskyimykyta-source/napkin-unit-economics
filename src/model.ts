@@ -43,6 +43,12 @@ export function mix(i: Inputs) {
  * check up to the moment t (payback, where t = 0 is the first payment only).
  */
 export function moneyIn(t: number, i: Inputs, upToMoment = false): number {
+  const { got, serve } = month(t, i, upToMoment);
+  return got - serve;
+}
+
+/** Payments and the cost to serve apart, because a store can hold the payments and nobody holds the bills. */
+function month(t: number, i: Inputs, upToMoment = false) {
   const s = mix(i);
   const first = (price: number, off: number) => keep(price * (1 - pct(off)), i);
   let got = t === 0 ? keep(i.extra, i) : 0;
@@ -64,7 +70,7 @@ export function moneyIn(t: number, i: Inputs, upToMoment = false): number {
       got += s.w * alive * (k === 0 ? first(i.w, i.wOff) : keep(i.w, i));
     }
   }
-  return got - i.serve * (s.m * stayM + s.y * stayY + s.w * stayW);
+  return { got, serve: i.serve * (s.m * stayM + s.y * stayY + s.w * stayW) };
 }
 
 /** Running total per customer: total[t] is the money you have after t months. */
@@ -73,6 +79,13 @@ export function running(i: Inputs, months = HORIZON): number[] {
   let sum = 0;
   for (let t = 0; t <= months; t++) out.push((sum += moneyIn(t, i, true)));
   return out;
+}
+
+/** Everything 1 customer brings in the first n whole months. 12 is the first year, before the first renewal. */
+export function brings(i: Inputs, months: number): number {
+  let sum = 0;
+  for (let t = 0; t < months; t++) sum += moneyIn(t, i);
+  return sum;
 }
 
 /** Cost of a customer when some of them come for free. */
@@ -93,6 +106,8 @@ export interface Cash {
   needMonth: number;
   /** First month when the account is back at 0 for good, or null. */
   back: number | null;
+  /** The account is still going down when the 2 years end, so `need` is not the bottom. */
+  falling: boolean;
   newCustomers: number;
 }
 
@@ -101,20 +116,23 @@ export function cash(i: Inputs, months = 24): Cash {
   const cost = blended(i);
   const newCustomers = cost > 0 ? i.ads / cost : 0;
   const ads = newCustomers > 0 ? i.ads : 0; // a customer for $0 means there are no ads
-  const per = Array.from({ length: months }, (_, t) => moneyIn(t, i));
+  const per = Array.from({ length: months }, (_, t) => month(t, i));
   const line: number[] = [];
   let sum = 0;
   for (let t = 0; t < months; t++) {
     sum -= i.fixed + (t < i.adMonths ? ads : 0);
-    // customers who joined in month j are t - j months old, and the store pays you `delay` months later
-    for (let j = 0; j < i.adMonths && j <= t - i.delay; j++) sum += newCustomers * per[t - i.delay - j];
+    // customers who joined in month j are t - j months old. The store pays you `delay` months later, servers want money now
+    for (let j = 0; j < i.adMonths && j <= t; j++) {
+      sum -= newCustomers * per[t - j].serve;
+      if (j <= t - i.delay) sum += newCustomers * per[t - i.delay - j].got;
+    }
     line.push(sum);
   }
   const min = Math.min(0, ...line);
   const needMonth = min < 0 ? line.indexOf(min) + 1 : 0;
   let back: number | null = null;
   for (let t = months - 1; t >= 0 && line[t] >= 0; t--) back = t + 1;
-  return { line, need: -min, needMonth, back: min < 0 ? back : 1, newCustomers };
+  return { line, need: -min, needMonth, back: min < 0 ? back : 1, falling: min < 0 && needMonth === months, newCustomers };
 }
 
 /** The highest number in [lo, hi] for which `ok` holds, when it holds below some point. */
@@ -140,13 +158,15 @@ export interface Targets {
 /** What has to be true to get the money back in `months`. Each answer changes 1 number and keeps the rest. */
 export function targets(i: Inputs, months: number): Targets {
   const cost = blended(i);
-  const ok = (over: Partial<Inputs>) => running({ ...i, ...over }, months)[months] >= cost - 1e-9;
+  // the best moment inside the goal, the same way payback looks for it. A cost to serve can eat the money later
+  const most = (over: Partial<Inputs>) => Math.max(...running({ ...i, ...over }, months));
+  const ok = (over: Partial<Inputs>) => most(over) >= cost - 1e-9;
   const share = 1 - pct(i.free);
   const churn = mix(i).m === 0 ? (ok({}) ? 'any' : 'none') : highest(0, 100, (c) => ok({ churn: c }));
   const scaled = (k: number) => ok({ m: i.m * k, y: i.y * k, w: i.w * k });
   const worse = highest(-100, 0, (k) => scaled(-k)); // the smallest multiplier, found from above
   return {
-    cost: share > 0 ? Math.max(0, running(i, months)[months] / share) : Infinity,
+    cost: share > 0 ? Math.max(0, most({}) / share) : Infinity,
     churn: churn === null ? 'none' : churn === 100 ? 'any' : churn,
     price: worse === null ? null : -worse,
   };

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Footer, Logo } from './brand/Brand';
 import { NumberField, Pills, type SetField } from './Controls';
-import { HORIZON, blended, cash, payback, running, targets, type Inputs } from './model';
+import { HORIZON, blended, brings, cash, payback, running, targets, type Inputs } from './model';
 import { drawPicture } from './picture';
 import { BANK, CURRENCIES, EXAMPLES, MORE, SHORT, example, fromHash, money, months, round1, toHash, type Napkin } from './state';
 import { verdict } from './words';
@@ -72,7 +72,8 @@ export function App() {
   const summary = () => [
     `A customer pays back: ${v.short.toLowerCase()}`,
     `Cost of 1 paying customer: ${money(cost, cur, true)}`,
-    `Money from 1 customer in the first year: ${money(total[11], cur, true)}`,
+    `Money from 1 customer in the first year: ${money(brings(i, 12), cur, true)}`,
+    `In 3 years: ${money(brings(i, HORIZON), cur, true)}${cost > 0 ? `, ${(brings(i, HORIZON) / cost).toFixed(1)} times the cost (LTV to CAC)` : ''}`,
     `Money needed to spend ${money(i.ads, cur)} a month on ads: ${money(cash(i).need, cur)}`,
     `Counted for: ${money(i.m, cur, true)} a month, ${money(i.y, cur, true)} a year, ${i.yShare}% take the year, ${i.churn}% leave each month, ${i.renew}% renew the year, ${i.fee}% fee`,
   ].join('\n');
@@ -167,11 +168,12 @@ function Months({ cur, cost, total, pb, span, i }: { cur: string; cost: number; 
   const shown = total.slice(0, span + 1);
   const top = Math.max(cost, ...shown) * 1.06 || 1;
   const m = pick === null || pick > span ? pb ?? span : pick;
-  const year = total[11];
+  const year = brings(i, 12);
+  const life = brings(i, HORIZON);
   return (
     <section>
       <div className="wrap">
-        <h2>{pb === null ? 'The money stops before the ads are paid' : pb === 0 ? 'Paid on day 1, the rest is yours' : `${months(pb)} in the hole, then it is yours`}</h2>
+        <h2>{pb === null ? '3 years are not enough to pay for the ads' : pb === 0 ? 'Paid on day 1, the rest is yours' : `${months(pb)} in the hole, then it is yours`}</h2>
         <div className="bars" style={{ '--c': `${(cost / top) * 100}%` } as React.CSSProperties}>
           <p className="line"><span>{money(cost, cur, true)} for ads</span></p>
           {shown.map((sum, t) => (
@@ -182,8 +184,8 @@ function Months({ cur, cost, total, pb, span, i }: { cur: string; cost: number; 
         <div className="axis" aria-hidden="true"><span>Day 1</span><span>{months(span)}</span></div>
         <div className="facts">
           <p><b className="big">{money(total[m], cur, true)}</b>{m === 0 ? 'on day 1' : `from 1 customer after ${months(m)}`}</p>
-          <p><b className="big">{money(year, cur, true)}</b>in the first year</p>
-          <p><b className="big">{cost > 0 ? `${(year / cost).toFixed(1)}×` : 'Free'}</b>{cost > 0 ? `the ads money back in a year${i.free > 0 ? `, with ${i.free}% of customers for free` : ''}` : 'no ads, no payback'}</p>
+          <p><b className="big">{money(year, cur, true)}</b>in the first year{cost > 0 && `, ${(year / cost).toFixed(1)}× the ads`}</p>
+          <p><b className="big">{money(life, cur, true)}</b>in 3 years{cost > 0 && `, ${(life / cost).toFixed(1)}× the ads. In a deck this is LTV to CAC, and many people want to see 3`}</p>
         </div>
       </div>
     </section>
@@ -200,9 +202,10 @@ function Bank({ i, cur, children }: { i: Inputs; cur: string; children: React.Re
   return (
     <section className="bank">
       <div className="wrap">
-        <h2>{c.need > 0 ? <>You need {money(c.need, cur)} in the bank</> : 'You do not need money in the bank'}</h2>
+        <h2>{c.need > 0 ? <>You need {c.falling ? 'more than ' : ''}{money(c.need, cur)} in the bank</> : 'You do not need money in the bank'}</h2>
         <p className="lead">
           {c.need <= 0 ? 'Customers pay before the ads bill gets big.'
+            : c.falling ? 'After 2 years the account is still going down, so there is no bottom to show you. More customers will not fix it, the price, the churn or the costs will.'
             : c.back === null ? `Month ${c.needMonth} is the lowest point, and in 2 years the account does not get back to 0. Payback for 1 customer and money in the bank are 2 different stories.`
             : `Month ${c.needMonth} is the lowest point. The account is back above 0 in month ${c.back}.`}
         </p>
@@ -249,7 +252,7 @@ function WhatIf({ i, cur, onPick }: { i: Inputs; cur: string; onPick: (i: Inputs
                   const next = { ...i, ...side(k), cost: c };
                   const p = payback(next);
                   const tone = p === null ? 'no' : p === 0 ? 't0' : p <= 3 ? 't1' : p <= 6 ? 't2' : p <= 12 ? 't3' : 't4';
-                  return <td key={n}><button type="button" className={`${tone}${k === 1 && n === 2 ? ' me' : ''}`} onClick={() => onPick(next)} aria-label={p === null ? 'Never pays back, try it' : `${months(p)}, try it`}>{p === null ? 'never' : p === 0 ? 'day 1' : p}</button></td>;
+                  return <td key={n}><button type="button" className={`${tone}${k === 1 && n === 2 ? ' me' : ''}`} onClick={() => onPick(next)} aria-label={p === null ? 'More than 3 years, try it' : `${months(p)}, try it`}>{p === null ? '3 y+' : p === 0 ? 'day 1' : p}</button></td>;
                 })}
               </tr>
             ))}
@@ -259,6 +262,9 @@ function WhatIf({ i, cur, onPick }: { i: Inputs; cur: string; onPick: (i: Inputs
     </section>
   );
 }
+
+/** A limit is rounded down, or the page would promise more than the numbers allow. */
+const down = (n: number, k: number) => Math.floor(n * k + 1e-6) / k;
 
 function Targets({ i, cur }: { i: Inputs; cur: string }) {
   const [goal, setGoal] = useState(3);
@@ -270,9 +276,9 @@ function Targets({ i, cur }: { i: Inputs; cur: string }) {
         <h2>What has to be true</h2>
         <div className="lead goalrow">I want my money back in <Pills label="Months" value={goal} options={[1, 3, 6, 12].map((n) => ({ value: n, name: months(n) }))} onPick={setGoal} /></div>
         <div className="facts">
-          <p><b className="big">{t.cost === Infinity ? 'Anything' : money(t.cost, cur, t.cost < 20)}</b>is the most you can pay for 1 customer. Now it is {money(i.cost, cur, true)}.</p>
-          <p><b className="big">{typeof t.churn === 'number' ? `${round1(t.churn)}%` : t.churn === 'any' ? 'Any' : 'No way'}</b>{typeof t.churn === 'number' ? `can leave each month, not more. Now it is ${i.churn}%.` : t.churn === 'any' ? 'churn is fine for this goal. The first payments do the job.' : 'churn alone can not fix it, even if nobody leaves.'}</p>
-          <p><b className="big">{p === null ? 'No price' : `${p >= 1 ? '+' : '−'}${Math.round(Math.abs(p - 1) * 100)}%`}</b>{p === null ? 'fixes it.' : p > 1 ? `to all prices would do it. The month becomes ${money(Math.ceil(i.m * p), cur)}.` : 'is how far prices can drop and still make it.'}</p>
+          <p><b className="big">{t.cost === Infinity ? 'Anything' : money(down(t.cost, t.cost < 20 ? 100 : 1), cur, true)}</b>is the most you can pay for 1 customer. Now it is {money(i.cost, cur, true)}.</p>
+          <p><b className="big">{typeof t.churn === 'number' ? `${down(t.churn, 10)}%` : t.churn === 'any' ? 'Any' : 'No way'}</b>{typeof t.churn === 'number' ? `can leave each month, not more. Now it is ${i.churn}%.` : t.churn === 'any' ? 'churn is fine for this goal. The first payments do the job.' : 'churn alone can not fix it, even if nobody leaves.'}</p>
+          <p><b className="big">{p === null ? 'No price' : p > 1 ? `+${Math.ceil((p - 1) * 100 - 1e-6)}%` : `−${down((1 - p) * 100, 1)}%`}</b>{p === null ? 'fixes it.' : p > 1 ? `to all prices would do it. ${i.yShare < 100 && i.m > 0 ? `The month becomes ${money(Math.ceil(i.m * p - 1e-6), cur)}` : `The year becomes ${money(Math.ceil(i.y * p - 1e-6), cur)}`}.` : 'is how far prices can drop and still make it.'}</p>
         </div>
         <p className="note">Each answer changes 1 number and leaves the rest as they are. In life they move together, a higher price usually costs you some buyers.</p>
       </div>
@@ -282,11 +288,11 @@ function Targets({ i, cur }: { i: Inputs; cur: string }) {
 
 function Compare({ pins, now, onPin, onDrop, onOpen, children }: { pins: Pin[]; now: Napkin; onPin: () => void; onDrop: (id: number) => void; onOpen: (p: Pin) => void; children: React.ReactNode }) {
   const col = ({ cur, i }: Napkin) => {
-    const t = running(i);
+    const cac = blended(i);
     const c = cash(i);
-    return [verdict(payback(i), '').short, money(blended(i), cur, true), money(t[11], cur, true), money(c.need, cur), `${money(i.m, cur, true)} / ${money(i.y, cur, true)}`, `${i.churn}%`];
+    return [verdict(payback(i), '').short, money(blended(i), cur, true), money(brings(i, 12), cur, true), cac > 0 ? `${(brings(i, HORIZON) / cac).toFixed(1)}×` : 'No ads', (c.falling ? 'over ' : '') + money(c.need, cur), `${money(i.m, cur, true)} / ${money(i.y, cur, true)}`, `${i.churn}%`];
   };
-  const names = ['Pays back', 'Cost of a customer', 'First year from a customer', 'Money in the bank', 'Month / year price', 'Leave each month'];
+  const names = ['Pays back', 'Cost of a customer', 'First year from a customer', '3 years to the cost (LTV to CAC)', 'Money in the bank', 'Month / year price', 'Leave each month'];
   const cols = [col(now), ...pins.map(col)];
   return (
     <section>
@@ -316,6 +322,7 @@ function Maths() {
           <dt>Payback</dt><dd>I add up every payment of an average customer and stop at the month when the sum covers the ads. The first payment is day 1.</dd>
           <dt>A payment</dt><dd>Price minus refunds, minus the percent fee, minus the fixed fee. The cost to serve goes off every month while the person is still with you.</dd>
           <dt>People who leave</dt><dd>With 20% churn, 100 monthly buyers become 80, then 64, then 51. Yearly buyers pay on day 1 and decide again in month 12.</dd>
+          <dt>LTV to CAC</dt><dd>Everything a customer brings in 3 years, after fees, refunds and the cost to serve, divided by the ads cost. Many calculators divide the price by churn, count it forever and forget the fees, so theirs is usually higher. People repeat that 3 is good. It says nothing about when the money comes, so look at the month first.</dd>
           <dt>Money in the bank</dt><dd>You start with 0 and buy the same number of customers every month. The lowest point of the account is what you need to have before you start.</dd>
           <dt>What it does not know</dt><dd>Churn is usually worse in month 1 and calmer later, here it is the same every month. When you spend more, a customer usually gets more expensive, here the cost stays flat. Taxes are not counted. So it is a napkin. It tells you if the idea is alive, not what to write in a report.</dd>
         </dl>
